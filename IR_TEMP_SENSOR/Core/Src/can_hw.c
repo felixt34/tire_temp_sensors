@@ -1,0 +1,129 @@
+/*
+ * can_hw.c
+ * See can_hw.h for the mode switch (CAN_SIMULATE) and full docs.
+ *
+ * Real-mode assumes CubeMX has configured, before this runs:
+ *   - CAN1: pins PA11 (CAN1_RX) / PA12 (CAN1_TX), Master mode, bit
+ *     timing set for your chosen rate (500kbps to match what was
+ *     already set up - CubeMX shows the resulting achieved bitrate
+ *     live as you adjust Prescaler/Time Segments, given your actual
+ *     clock configuration, so let it compute the exact register
+ *     values rather than hand-deriving them).
+ *     Handle name expected: "hcan1".
+ *   - USART2 (already set up from the sensor side) for MLX_Print(),
+ *     which this file reuses for both simulate-mode output and real
+ *     mode's init notice.
+ * ---------------------------------------------------------------
+ */
+
+#include "can_hw.h"
+#include "mlx_platform.h"
+#include "stm32f4xx_hal.h"
+#include <stdio.h>
+#include <string.h>
+
+#if CAN_SIMULATE
+
+static uint32_t lastSendMs = 0;
+static bool haveLastSend = false;
+
+int CAN_HW_Init(void) {
+  MLX_Print("CAN: SIMULATE mode active - no transceiver required.\r\n");
+  MLX_Print("CAN: printing frames instead of transmitting them.\r\n");
+  return 0;
+}
+
+bool CAN_HW_Send(uint16_t stdId, const uint8_t *data, uint8_t len) {
+  if (len > 8) len = 8;
+
+  uint32_t nowMs = HAL_GetTick();
+  int32_t deltaMs = haveLastSend ? (int32_t)(nowMs - lastSendMs) : -1;
+  lastSendMs = nowMs;
+  haveLastSend = true;
+
+  /* Only integer/hex format specifiers used below (%lu, %ld, %02X,
+   * %03X) - unlike MLX_PrintFloat elsewhere in this project, plain
+   * integer formatting works fine on newlib-nano without needing the
+   * special "-u _printf_float" linker flag, so snprintf is safe here. */
+  char buf[96];
+  int n = snprintf(buf, sizeof(buf), "[t=%lums", (unsigned long)nowMs);
+
+  if (deltaMs >= 0) {
+    n += snprintf(buf + n, (size_t)(sizeof(buf) - n), " dt=%ldms", (long)deltaMs);
+  } else {
+    n += snprintf(buf + n, (size_t)(sizeof(buf) - n), " dt=--"); /* first send */
+  }
+
+  n += snprintf(buf + n, (size_t)(sizeof(buf) - n), "] CAN TX id=0x%03X data=", stdId);
+
+  for (uint8_t i = 0; i < len; i++) {
+    n += snprintf(buf + n, (size_t)(sizeof(buf) - n), "%02X ", data[i]);
+  }
+  snprintf(buf + n, (size_t)(sizeof(buf) - n), "\r\n");
+
+  MLX_Print(buf);
+  return true;
+}
+
+bool CAN_HW_Poll(uint16_t *stdId, uint8_t *data, uint8_t *len) {
+  (void)stdId;
+  (void)data;
+  (void)len;
+  return false; /* no real bus to receive from in simulate mode */
+}
+
+#else /* real hardware: CAN1 + TJA1051T-3 */
+
+extern CAN_HandleTypeDef hcan1;
+#define MCAN (&hcan1)
+
+int CAN_HW_Init(void) {
+  CAN_FilterTypeDef filt = {0};
+  filt.FilterBank = 0;
+  filt.FilterMode = CAN_FILTERMODE_IDMASK;
+  filt.FilterScale = CAN_FILTERSCALE_32BIT;
+  filt.FilterIdHigh = 0x0000;
+  filt.FilterIdLow = 0x0000;
+  filt.FilterMaskIdHigh = 0x0000;
+  filt.FilterMaskIdLow = 0x0000; /* mask=0 -> accept everything; same
+                                   * "software does the real filtering"
+                                   * approach used in can_app.c */
+  filt.FilterFIFOAssignment = CAN_RX_FIFO0;
+  filt.FilterActivation = ENABLE;
+  filt.SlaveStartFilterBank = 14;
+
+  if (HAL_CAN_ConfigFilter(MCAN, &filt) != HAL_OK) return -1;
+  if (HAL_CAN_Start(MCAN) != HAL_OK) return -2;
+
+  MLX_Print("CAN: CAN1 started (real hardware mode)\r\n");
+  return 0;
+}
+
+bool CAN_HW_Send(uint16_t stdId, const uint8_t *data, uint8_t len) {
+  if (len > 8) len = 8;
+
+  CAN_TxHeaderTypeDef txHeader = {0};
+  txHeader.StdId = stdId;
+  txHeader.IDE = CAN_ID_STD;
+  txHeader.RTR = CAN_RTR_DATA;
+  txHeader.DLC = len;
+
+  uint8_t payload[8] = {0};
+  memcpy(payload, data, len);
+
+  uint32_t mailbox;
+  return HAL_CAN_AddTxMessage(MCAN, &txHeader, payload, &mailbox) == HAL_OK;
+}
+
+bool CAN_HW_Poll(uint16_t *stdId, uint8_t *data, uint8_t *len) {
+  if (HAL_CAN_GetRxFifoFillLevel(MCAN, CAN_RX_FIFO0) == 0) return false;
+
+  CAN_RxHeaderTypeDef rxHeader;
+  if (HAL_CAN_GetRxMessage(MCAN, CAN_RX_FIFO0, &rxHeader, data) != HAL_OK) return false;
+
+  *stdId = (uint16_t)rxHeader.StdId;
+  *len = (uint8_t)rxHeader.DLC;
+  return true;
+}
+
+#endif /* CAN_SIMULATE */

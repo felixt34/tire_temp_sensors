@@ -1,0 +1,10 @@
+../Core/Src/mlx_platform_stm32_hal.c:54:6:MLX_PlatformInit	1
+../Core/Src/mlx_platform_stm32_hal.c:63:5:MLX90640_I2CRead	4
+../Core/Src/mlx_platform_stm32_hal.c:91:5:MLX90640_I2CWrite	4
+../Core/Src/mlx_platform_stm32_hal.c:118:6:MLX90640_I2CFreqSet	1
+../Core/Src/mlx_platform_stm32_hal.c:124:5:MLX90640_I2CGeneralReset	2
+../Core/Src/mlx_platform_stm32_hal.c:131:6:MLX_DelayMs	1
+../Core/Src/mlx_platform_stm32_hal.c:135:10:MLX_GetTickMs	1
+../Core/Src/mlx_platform_stm32_hal.c:139:6:MLX_Print	1
+../Core/Src/mlx_platform_stm32_hal.c:143:6:MLX_PrintFloat	5
+../Core/Src/mlx_platform_stm32_hal.c:184:6:MLX_PrintLn	1

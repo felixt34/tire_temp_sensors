@@ -1,0 +1,4 @@
+../Core/Src/mlx_app.c:65:5:MLX_App_Init	3
+../Core/Src/mlx_app.c:98:14:MLX_App_GetStripResult	1
+../Core/Src/mlx_app.c:102:13:printStripCSV	3
+../Core/Src/mlx_app.c:110:6:MLX_App_Loop	6
