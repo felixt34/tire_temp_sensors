@@ -11,6 +11,7 @@
 #define MLX_APP_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +31,14 @@ void MLX_App_Loop(void);
  * result (updated once per MLX_App_Loop() call). Returned pointer is
  * to internal storage - copy out anything you need to keep. */
 const float *MLX_App_GetStripResult(void);
+
+/* Switches between tire-tracking (true, the default) and the old
+ * uniform max-pooling (false) reduction of the 32-column row down to
+ * 16 outputs - see tire_track.h. Intended to be called only after the
+ * CAN-side sustained-confirmation check in can_app.c has passed, not
+ * directly from a single incoming command - see the big comment in
+ * can_app.c for why. */
+void MLX_App_SetTireTrackMode(bool enabled);
 
 #ifdef __cplusplus
 }

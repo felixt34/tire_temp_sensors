@@ -1,3 +1,5 @@
-../Core/Src/can_hw.c:30:5:CAN_HW_Init	1
-../Core/Src/can_hw.c:36:6:CAN_HW_Send	5
-../Core/Src/can_hw.c:68:6:CAN_HW_Poll	1
+../Core/Src/can_hw.c:97:5:CAN_HW_Init	3
+../Core/Src/can_hw.c:128:13:printCanDiagnosticsIfBad	7
+../Core/Src/can_hw.c:156:6:CAN_HW_Send	2
+../Core/Src/can_hw.c:176:6:CAN_HW_Poll	3
+../Core/Src/can_hw.c:187:6:CAN_HW_SetBitrate	7

@@ -9,55 +9,54 @@
  *   group g's ID = txBaseId + g   (g = 0..3, so IDs span
  *                                  txBaseId+0 .. txBaseId+3)
  * Each of the 16 output values is the MAX of an adjacent column pair
- * on the fixed strip row (output index k = max of columns 2k+1 and
- * 2k+2, 1-indexed) - covers the sensor's full 32-column width at half
- * resolution, rather than a narrower single-column crop. See
- * mlx_app.c / mlx_strip_calc.h for the actual computation.
- * Group g carries output indices [4g, 4g+1, 4g+2, 4g+3].
- * Payload layout (8 bytes) per frame - four 2-byte values, in strip
- * order, each little-endian (low byte first):
- *   bytes0-1 = pixel 4g+0's encoded temperature
- *   bytes2-3 = pixel 4g+1's encoded temperature
- *   bytes4-5 = pixel 4g+2's encoded temperature
- *   bytes6-7 = pixel 4g+3's encoded temperature
- * Each encoded temperature is a 16-bit unsigned integer:
- *   raw = round((temperature_C + 100.0) / 0.1)
- *   i.e. offset = -100C, gain = 0.1C per count
- *   (covers the sensor's full -40C..+300C target range with margin,
- *   see datasheet section 1)
- * There is no more room in the payload for row/column bytes - pixel
- * identity is now determined purely by which CAN ID the frame
- * arrived on (see the group->pixel mapping above), so your logger's
- * config needs to know that mapping rather than reading it in-band.
+ * on the fixed strip row (if tire-tracking is off) or a tire-tracked
+ * resample (if on) - see mlx_app.c / mlx_strip_calc.h / tire_track.h.
+ * Payload per frame: four 2-byte values, little-endian, each encoded
+ * as raw = round((temperature_C + 100.0) / 0.1).
  *
- * CAN TRANSMIT RATE vs SENSOR READ RATE - these are now DECOUPLED:
- * the sensor is always read at a fixed 16Hz (see mlx_app.c) to avoid
- * ever reconfiguring it after initial setup. How often results
- * actually get SENT over CAN is separately, independently
- * configurable via CMD_SET_CAN_TX_RATE below - this only affects
- * local STM32-side timing (a delay check before sending), and never
- * touches the sensor or its EEPROM/registers at all, so it's free to
- * change as often as you like.
+ * INCOMING (config changes): ALL settings changes - CAN base address,
+ * CAN transmit rate, data post-processing on/off, and CAN bitrate -
+ * are sent as ONE unified 8-byte message on the fixed RX_CMD_ID
+ * (0x200), and ALL of them require the SAME sustained-confirmation
+ * protocol before taking effect: this exact message must arrive
+ * repeatedly at roughly 1Hz for at least 10 continuous seconds. A
+ * single message, a message that changes partway through the
+ * sequence, or a broken ~1Hz cadence all reset the confirmation timer
+ * back to zero - see the big comment in can_app.c for the state
+ * machine.
  *
- * INCOMING (commands): listened for on a FIXED id, RX_CMD_ID (0x200)
- * - deliberately separate from the configurable txBaseId range, so
- * you can never accidentally command the device to stop listening to
- * its own logger.
- * Payload layout:
- *   byte0 = opcode (see CMD_* in can_app.c)
- *   byte1.. = opcode-specific parameters
+ * Payload layout (8 bytes), all multi-byte fields big-endian:
+ *   bytes0-1 = magic value, must equal 30000 (0x7530) - a message
+ *              with anything else here is not recognized as a
+ *              config message at all and is silently ignored, not
+ *              even fed into the confirmation timer.
+ *   bytes2-3 = new CAN base ID (11-bit, masked on apply)
+ *   byte4    = CAN transmit rate code: 1=1Hz 2=2Hz 3=4Hz 4=8Hz
+ *              5=16Hz 6=32Hz (NOTE: this is a DIFFERENT numbering
+ *              than the sensor's own datasheet refresh-rate codes -
+ *              this one only affects how often results are SENT over
+ *              CAN, never the sensor's own fixed 16Hz read rate. Also
+ *              note 32Hz here exceeds the sensor's own 16Hz data
+ *              rate, so requesting it just means re-sending the same
+ *              values more often, not genuinely new data faster.)
+ *   byte5    = data post-processing: 0=off (uniform max-pool),
+ *              1=on (tire-tracking) - see tire_track.h
+ *   byte6    = emissivity, 1-100 representing 0.01-1.00. PARSED AND
+ *              STORED but NOT YET applied to the temperature
+ *              calculation (still hardcoded at 1.0 in mlx_app.c) -
+ *              reserved for future use, per explicit instruction.
+ *   byte7    = CAN bitrate code: 1=1Mbit/s 2=500kbit/s 3=250kbit/s
+ *              4=100kbit/s
  *
- * DEBUGGING THE INCOMING-COMMAND LOGIC WITHOUT REAL CAN HARDWARE:
- * with CAN_DEBUG_UART_COMMANDS set to 1 (below), type directly into
- * the same serial terminal you're already watching, then press Enter
- * - this is parsed and fed through the EXACT SAME handleCommand()
- * function a real incoming CAN frame would use:
- *   r<0-5>          e.g. "r3"   -> CMD_SET_CAN_TX_RATE (CAN output
- *                                  rate only - NOT the sensor's fixed
- *                                  16Hz read rate)
- *   t<3 hex digits> e.g. "t150" -> CMD_SET_TX_ID (sets txBaseId to
- *                                  0x150, so this group's IDs become
- *                                  0x150-0x153)
+ * DEBUGGING WITHOUT REAL CAN HARDWARE: with CAN_DEBUG_UART_COMMANDS
+ * set to 1 (below), type into the same serial terminal, then Enter -
+ * fed through the EXACT SAME confirmation state machine a real
+ * incoming CAN frame would use:
+ *   c <baseid> <freq 1-6> <postproc 0-1> <emiss 1-100> <bitrate 1-4>
+ *   e.g. "c 0x150 5 1 100 2" (numbers accept 0x-prefixed hex or plain
+ *   decimal). Retype the SAME line roughly once a second for 10
+ *   seconds to actually confirm it, same as a real CAN sender would
+ *   need to.
  * ---------------------------------------------------------------
  */
 
@@ -80,14 +79,13 @@ int CAN_App_Init(void);
 
 /* Call every loop iteration with the latest strip result (typically
  * MLX_App_GetStripResult(), right after MLX_App_Loop()). Internally
- * rate-limited to the configured CAN transmit rate - most calls will
- * be no-ops that just check "is it time yet", which is intentional
- * and cheap. */
+ * rate-limited to the configured CAN transmit rate. */
 void CAN_App_SendPixelStrip(const float *pixelValues);
 
 /* Call every loop iteration - checks for and handles one incoming
- * command (real/simulated CAN frame, and/or a typed UART debug
- * command if CAN_DEBUG_UART_COMMANDS is enabled). */
+ * config message (real/simulated CAN frame, and/or a typed UART
+ * debug command if CAN_DEBUG_UART_COMMANDS is enabled), feeding it
+ * through the sustained-confirmation state machine. */
 void CAN_App_PollCommands(void);
 
 #ifdef __cplusplus

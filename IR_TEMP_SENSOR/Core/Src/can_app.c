@@ -1,7 +1,6 @@
 /*
  * can_app.c
- * See can_app.h for the wire-format, timing, and debug-console
- * documentation.
+ * See can_app.h for the wire-format and debug-console documentation.
  * ---------------------------------------------------------------
  */
 
@@ -12,29 +11,71 @@
 #include "mlx_strip_calc.h" /* for STRIP_NUM_PIXELS */
 #include "stm32f4xx_hal.h"  /* for HAL_GetTick(), HAL_UART_Receive/__HAL_UART_GET_FLAG */
 #include <string.h>
+#include <stdbool.h>
+#include <stdlib.h> /* for strtoul, used by the UART debug console only */
 
 extern UART_HandleTypeDef huart2;
 
-/* Outgoing pixel-data base ID - runtime-changeable via CMD_SET_TX_ID.
- * Group g (of 4 pixels) is sent on (txBaseId + g), g = 0..3. */
+/* Outgoing pixel-data base ID - confirmed-changeable via the unified
+ * config message below. Group g (of 4 pixels) is sent on
+ * (txBaseId + g), g = 0..3. */
 static uint16_t txBaseId = 0x100;
 
 /* CAN transmit rate - independent of the sensor's fixed 16Hz read
- * rate (see mlx_app.c and the big comment in can_app.h). Default
- * matches 16Hz (~62ms) so behavior out of the box is "send every
- * frame", same as before this was made configurable. */
-static uint32_t canTxIntervalMs = 62;
+ * rate (see mlx_app.c). Default matches "16Hz" (code 5) so behavior
+ * out of the box is "send every frame". */
+static uint32_t canTxIntervalMs = 400;
 static uint32_t lastCanTxMs = 0;
 
-/* Incoming command ID - deliberately fixed, not changeable, so a
- * mistaken CMD_SET_TX_ID can never cause the device to stop listening
- * to its own logger. */
+/* Incoming command ID - fixed, not itself changeable via CAN (unlike
+ * txBaseId), so a config message can never cause the device to stop
+ * listening to its own logger. */
 #define RX_CMD_ID 0x200
 
-/* Command opcodes (payload byte 0) */
-#define CMD_SET_CAN_TX_RATE  0x01 /* byte1 = rate code, 0-5 (0.5Hz..16Hz) -
-                                    * CAN output rate only, see can_app.h */
-#define CMD_SET_TX_ID         0x02 /* bytes1-2 = new 11-bit base ID, big-endian */
+/* ---------------------------------------------------------------
+ * UNIFIED CONFIG MESSAGE - see can_app.h for the full byte layout.
+ * ALL settings changes (CAN base ID, CAN transmit rate, data
+ * post-processing, CAN bitrate) are bundled into ONE 8-byte message,
+ * and ALL of them require this SAME message to arrive unchanged at
+ * roughly 1Hz for at least 10 continuous seconds before ANYTHING in
+ * it is applied - this is a single atomic "commit new config"
+ * transaction, not four independent per-field confirmations. Emissivity
+ * is parsed/stored as part of this same message but NOT YET applied
+ * to the temperature calculation (see mlx_app.c) - reserved for future
+ * use per explicit instruction.
+ *
+ * Resets to zero (starts the 10s window over) if:
+ *   - the message content changes at all (any of the 6 meaningful
+ *     bytes differs from what was previously being confirmed)
+ *   - the gap since the last matching message falls outside the
+ *     acceptable ~1Hz window (too fast, too slow, or a dropout)
+ * --------------------------------------------------------------- */
+
+#define CONFIG_MAGIC          30000u  /* bytes0-1 must equal this or the
+                                        * message isn't recognized at all */
+#define CONFIG_CONFIRM_MS     10000u  /* required sustained duration */
+#define CONFIG_BEAT_MIN_MS      500u  /* fastest acceptable gap (~1Hz tolerance) */
+#define CONFIG_BEAT_MAX_MS     1500u  /* slowest acceptable gap before it's a dropout */
+
+typedef struct {
+  uint16_t canBaseId;
+  uint8_t  sampleFreqCode;   /* 1=1Hz 2=2Hz 3=4Hz 4=8Hz 5=16Hz 6=32Hz - CAN tx rate only */
+  uint8_t  postProcessing;   /* 0=off 1=on (tire-tracking) */
+  uint8_t  emissivityRaw;    /* 1-100 -> 0.01-1.00, stored but not yet applied */
+  uint8_t  canBitrateCode;   /* 1=1Mbit/s 2=500k 3=250k 4=100k */
+} PendingConfig;
+
+/* CAN transmit rate codes (1-6, see can_app.h) -> interval in ms.
+ * Indexed by (code-1). Deliberately a lookup table, not a formula,
+ * since 1Hz doesn't sit on the same power-of-2 pattern as the
+ * sensor's own datasheet refresh-rate codes used elsewhere. */
+static const uint16_t sampleFreqIntervalMs[6] = { 1000, 500, 250, 125, 62, 31 };
+
+static bool pendingHasValue = false;
+static PendingConfig pendingConfig;
+static uint32_t seqStartMs = 0;
+static uint32_t lastBeatMs = 0;
+static bool confirmedPrinted = false;
 
 int CAN_App_Init(void) {
   int status = CAN_HW_Init();
@@ -75,67 +116,115 @@ void CAN_App_SendPixelStrip(const float *pixelValues) {
   }
 }
 
-static void handleCommand(const uint8_t *data, uint8_t len) {
-  if (len < 1) return;
+static bool configsEqual(const PendingConfig *a, const PendingConfig *b) {
+  return a->canBaseId == b->canBaseId &&
+         a->sampleFreqCode == b->sampleFreqCode &&
+         a->postProcessing == b->postProcessing &&
+         a->emissivityRaw == b->emissivityRaw &&
+         a->canBitrateCode == b->canBitrateCode;
+}
 
-  switch (data[0]) {
-    case CMD_SET_CAN_TX_RATE:
-      if (len >= 2) {
-        uint8_t code = data[1];
-        if (code > 5) code = 5; /* don't allow requesting faster than the
-                                  * sensor's own fixed 16Hz data rate -
-                                  * there's no new data to send faster
-                                  * than that anyway */
-        canTxIntervalMs = 2000u / (1u << code);
-      }
-      break;
+/* Actually applies a confirmed config, all at once. */
+static void applyConfig(const PendingConfig *cfg) {
+  txBaseId = cfg->canBaseId & 0x7FF; /* standard CAN ID is 11 bits */
 
-    case CMD_SET_TX_ID:
-      if (len >= 3) {
-        uint16_t newId = ((uint16_t)data[1] << 8) | data[2];
-        txBaseId = newId & 0x7FF; /* standard CAN ID is 11 bits */
-      }
-      break;
+  uint8_t freqIdx = cfg->sampleFreqCode;
+  if (freqIdx < 1) freqIdx = 1;
+  if (freqIdx > 6) freqIdx = 6;
+  canTxIntervalMs = sampleFreqIntervalMs[freqIdx - 1];
 
-    default:
-      break; /* unknown opcode - ignore rather than fail */
+  MLX_App_SetTireTrackMode(cfg->postProcessing != 0);
+
+  /* cfg->emissivityRaw intentionally not applied anywhere yet - see
+   * the big comment above and in can_app.h. */
+
+  CAN_HW_SetBitrate(cfg->canBitrateCode);
+
+  MLX_Print("CAN: config CONFIRMED and applied (sustained 1Hz for 10s)\r\n");
+}
+
+/* Called once per received config message (real CAN, simulated CAN,
+ * or an injected UART debug line - all funnel through here). data
+ * must be the full 8-byte payload. */
+static void handleConfigMessage(const uint8_t *data, uint8_t len) {
+  if (len < 8) return; /* incomplete message, not recognized */
+
+  uint16_t magic = (uint16_t)(((uint16_t)data[0] << 8) | data[1]);
+  if (magic != CONFIG_MAGIC) return; /* not our message format at all -
+                                       * ignored, doesn't touch the
+                                       * confirmation timer either way */
+
+  PendingConfig requested;
+  requested.canBaseId      = (uint16_t)(((uint16_t)data[2] << 8) | data[3]);
+  requested.sampleFreqCode = data[4];
+  requested.postProcessing = data[5];
+  requested.emissivityRaw  = data[6];
+  requested.canBitrateCode = data[7];
+
+  uint32_t nowMs = HAL_GetTick();
+
+  if (!pendingHasValue || !configsEqual(&pendingConfig, &requested)) {
+    /* First message ever, or the content changed from whatever was
+     * previously being confirmed - (re)start from scratch. */
+    pendingHasValue = true;
+    pendingConfig = requested;
+    seqStartMs = nowMs;
+    lastBeatMs = nowMs;
+    confirmedPrinted = false;
+    return;
+  }
+
+  /* Same content as the in-progress sequence - check the gap since
+   * the last matching message actually looks like ~1Hz. */
+  uint32_t gapMs = nowMs - lastBeatMs;
+  if (gapMs < CONFIG_BEAT_MIN_MS || gapMs > CONFIG_BEAT_MAX_MS) {
+    seqStartMs = nowMs;
+    lastBeatMs = nowMs;
+    confirmedPrinted = false;
+    return;
+  }
+
+  lastBeatMs = nowMs;
+
+  if (!confirmedPrinted && (nowMs - seqStartMs) >= CONFIG_CONFIRM_MS) {
+    applyConfig(&pendingConfig);
+    confirmedPrinted = true; /* avoid re-applying/re-printing every subsequent beat */
   }
 }
 
-/* --- UART debug console: type commands to exercise handleCommand()
- * without needing a real CAN frame at all --- */
+/* --- UART debug console: type a config line to exercise
+ * handleConfigMessage() without needing real CAN frames at all --- */
 #if CAN_DEBUG_UART_COMMANDS
 
-#define DEBUG_LINE_BUF_LEN 16
+#define DEBUG_LINE_BUF_LEN 40
 static char debugLineBuf[DEBUG_LINE_BUF_LEN];
 static uint8_t debugLineLen = 0;
 
-static uint8_t hexNibble(char c) {
-  if (c >= '0' && c <= '9') return (uint8_t)(c - '0');
-  if (c >= 'A' && c <= 'F') return (uint8_t)(c - 'A' + 10);
-  if (c >= 'a' && c <= 'f') return (uint8_t)(c - 'a' + 10);
-  return 0;
-}
-
 static void parseDebugLine(const char *line) {
-  size_t len = strlen(line);
-
-  if (len >= 2 && line[0] == 'r' && line[1] >= '0' && line[1] <= '5') {
-    uint8_t data[2] = { CMD_SET_CAN_TX_RATE, (uint8_t)(line[1] - '0') };
-    MLX_Print("DEBUG: injecting SET_CAN_TX_RATE\r\n");
-    handleCommand(data, 2);
-
-  } else if (len >= 4 && line[0] == 't') {
-    uint16_t val = (uint16_t)(((uint16_t)hexNibble(line[1]) << 8) |
-                               ((uint16_t)hexNibble(line[2]) << 4) |
-                               (uint16_t)hexNibble(line[3]));
-    uint8_t data[3] = { CMD_SET_TX_ID, (uint8_t)(val >> 8), (uint8_t)(val & 0xFF) };
-    MLX_Print("DEBUG: injecting SET_TX_ID\r\n");
-    handleCommand(data, 3);
-
-  } else {
-    MLX_Print("DEBUG: unrecognized - use 'r<0-5>' or 't<3 hex digits>'\r\n");
+  if (line[0] != 'c') {
+    MLX_Print("DEBUG: unrecognized - use 'c <baseid> <freq1-6> <postproc0-1> <emiss1-100> <bitrate1-4>'\r\n");
+    return;
   }
+
+  char *p = (char *)line + 1;
+  unsigned long baseId   = strtoul(p, &p, 0); /* accepts 0x-prefixed hex or decimal */
+  unsigned long freq     = strtoul(p, &p, 0);
+  unsigned long postProc = strtoul(p, &p, 0);
+  unsigned long emiss    = strtoul(p, &p, 0);
+  unsigned long bitrate  = strtoul(p, &p, 0);
+
+  uint8_t data[8];
+  data[0] = (uint8_t)(CONFIG_MAGIC >> 8);
+  data[1] = (uint8_t)(CONFIG_MAGIC & 0xFF);
+  data[2] = (uint8_t)(baseId >> 8);
+  data[3] = (uint8_t)(baseId & 0xFF);
+  data[4] = (uint8_t)freq;
+  data[5] = (uint8_t)postProc;
+  data[6] = (uint8_t)emiss;
+  data[7] = (uint8_t)bitrate;
+
+  MLX_Print("DEBUG: injecting config beat - repeat this SAME line every ~1s for 10s to confirm\r\n");
+  handleConfigMessage(data, 8);
 }
 
 /* Reads at most one byte per call (non-blocking) so this can be
@@ -174,7 +263,7 @@ void CAN_App_PollCommands(void) {
 
   if (CAN_HW_Poll(&id, data, &len)) {
     if (id == RX_CMD_ID) {
-      handleCommand(data, len);
+      handleConfigMessage(data, len);
     }
     /* Anything else on the bus is silently ignored - hardware
      * filtering is off (see can_hw.c), so this check IS the

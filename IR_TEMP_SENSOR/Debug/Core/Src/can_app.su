@@ -1,8 +1,9 @@
-../Core/Src/can_app.c:39:5:CAN_App_Init	16	static
-../Core/Src/can_app.c:50:17:encodeTemp	24	static
-../Core/Src/can_app.c:57:6:CAN_App_SendPixelStrip	40	static
-../Core/Src/can_app.c:78:13:handleCommand	24	static
-../Core/Src/can_app.c:113:16:hexNibble	16	static
-../Core/Src/can_app.c:120:13:parseDebugLine	40	static
-../Core/Src/can_app.c:144:13:debugConsolePoll	16	static
-../Core/Src/can_app.c:166:6:CAN_App_PollCommands	24	static
+../Core/Src/can_app.c:80:5:CAN_App_Init	16	static
+../Core/Src/can_app.c:91:17:encodeTemp	24	static
+../Core/Src/can_app.c:98:6:CAN_App_SendPixelStrip	40	static
+../Core/Src/can_app.c:119:13:configsEqual	16	static
+../Core/Src/can_app.c:128:13:applyConfig	24	static
+../Core/Src/can_app.c:149:13:handleConfigMessage	40	static
+../Core/Src/can_app.c:203:13:parseDebugLine	48	static
+../Core/Src/can_app.c:233:13:debugConsolePoll	16	static
+../Core/Src/can_app.c:255:6:CAN_App_PollCommands	24	static

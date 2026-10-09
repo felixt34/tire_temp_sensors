@@ -40,6 +40,21 @@
 #include "mlx_platform.h"
 #include "MLX90640_API.h"
 #include "mlx_strip_calc.h"
+#include "tire_track.h"
+
+/* Runtime-changeable (was a compile-time macro): true = tire-tracking
+ * (find the hot contiguous region and resample it to 16 outputs - see
+ * tire_track.h), false = the old uniform max-pooling of the full
+ * 32-column row down to 16, ignoring where any hot region actually
+ * is. Changed only via MLX_App_SetTireTrackMode(), which can_app.c
+ * calls after its sustained-confirmation check passes (see the big
+ * comment there) - never flip this directly from a single incoming
+ * CAN message. */
+static bool tireTrackEnabled = true;
+
+void MLX_App_SetTireTrackMode(bool enabled) {
+  tireTrackEnabled = enabled;
+}
 
 #define MLX_I2C_ADDR           0x33 /* datasheet section 8, default address */
 #define MLX_RESOLUTION_CODE    2    /* 18-bit */
@@ -47,7 +62,7 @@
 /* Fixed permanently. Valid values are ONLY 0=0.5Hz 1=1Hz 2=2Hz 3=4Hz
  * 4=8Hz 5=16Hz 6=32Hz 7=64Hz (datasheet Fig. 12) - there is no way to
  * select e.g. "5Hz" specifically, only these discrete rates. */
-#define MLX_REFRESH_RATE_CODE  5    /* 64Hz */
+#define MLX_REFRESH_RATE_CODE  1    /* 16Hz */
 
 /* Target time budget per subpage (ms): period = 2000ms / 2^code
  * (datasheet Fig. 12); recommended wait is ~80% of that (datasheet
@@ -143,14 +158,17 @@ void MLX_App_Loop(void) {
 
   /* Both subpages are now done, so every column in rowBuffer has been
    * freshly written at least once (chess pattern splits the 32
-   * columns across the two subpages). Reduce to 16 outputs by taking
-   * the hotter of each adjacent pair - see the file header comment
-   * for why this happens here, after both subpages, rather than
-   * per-subpage. */
-  for (int k = 0; k < STRIP_NUM_PIXELS; k++) {
-    float a = rowBuffer[2 * k];
-    float b = rowBuffer[2 * k + 1];
-    stripResult[k] = (a > b) ? a : b;
+   * columns across the two subpages). Reduce to 16 outputs. */
+  if (tireTrackEnabled) {
+    MLX90640_TireTrack(rowBuffer, ROW_NUM_PIXELS, stripResult, STRIP_NUM_PIXELS);
+  } else {
+    /* Old behavior: uniform max-pool of adjacent pairs across the
+     * whole row, regardless of where any hot region is. */
+    for (int k = 0; k < STRIP_NUM_PIXELS; k++) {
+      float a = rowBuffer[2 * k];
+      float b = rowBuffer[2 * k + 1];
+      stripResult[k] = (a > b) ? a : b;
+    }
   }
 
   printStripCSV();

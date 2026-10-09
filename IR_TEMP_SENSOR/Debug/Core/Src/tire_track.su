@@ -1,0 +1,4 @@
+../Core/Src/tire_track.c:17:13:findTireRegion	48	static
+../Core/Src/tire_track.c:49:13:resampleGrow	328	static
+../Core/Src/tire_track.c:99:13:resampleShrink	64	static
+../Core/Src/tire_track.c:123:6:MLX90640_TireTrack	40	static

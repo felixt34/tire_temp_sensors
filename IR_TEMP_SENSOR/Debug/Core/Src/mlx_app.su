@@ -1,4 +1,5 @@
-../Core/Src/mlx_app.c:65:5:MLX_App_Init	1672	static
-../Core/Src/mlx_app.c:98:14:MLX_App_GetStripResult	4	static
-../Core/Src/mlx_app.c:102:13:printStripCSV	16	static
-../Core/Src/mlx_app.c:110:6:MLX_App_Loop	1712	static
+../Core/Src/mlx_app.c:55:6:MLX_App_SetTireTrackMode	16	static
+../Core/Src/mlx_app.c:80:5:MLX_App_Init	1672	static
+../Core/Src/mlx_app.c:113:14:MLX_App_GetStripResult	4	static
+../Core/Src/mlx_app.c:117:13:printStripCSV	16	static
+../Core/Src/mlx_app.c:125:6:MLX_App_Loop	1712	static

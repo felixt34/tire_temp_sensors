@@ -32,7 +32,7 @@ extern "C" {
  *     termination resistor at each end of the bus).
  * Flip this one line when the transceiver arrives - nothing else in
  * the project needs to change. */
-#define CAN_SIMULATE 1
+#define CAN_SIMULATE 0
 
 /* Real mode: configures CAN1 (accept-all filter, matching the
  * "software does the real filtering" approach used throughout this
@@ -57,6 +57,15 @@ bool CAN_HW_Send(uint16_t stdId, const uint8_t *data, uint8_t len);
  * receive from without the transceiver connected, so incoming CAN
  * commands genuinely can't be tested until then. */
 bool CAN_HW_Poll(uint16_t *stdId, uint8_t *data, uint8_t *len);
+
+/* Switches the CAN bus bitrate: 1=1Mbit/s 2=500kbit/s 3=250kbit/s
+ * 4=100kbit/s (matches can_app.h's CMD byte7 encoding exactly, so
+ * can_app.c can pass the received code straight through).
+ * Real mode: re-initializes CAN1 with new bit-timing register values.
+ * Simulate mode: prints what bitrate would have been applied.
+ * Returns true on success, false on an invalid code or (real mode)
+ * a HAL re-init failure. */
+bool CAN_HW_SetBitrate(uint8_t code);
 
 #ifdef __cplusplus
 }

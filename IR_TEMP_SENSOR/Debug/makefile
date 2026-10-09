@@ -61,8 +61,8 @@ all: main-build
 main-build: IR_TEMP_SENSOR.elf secondary-outputs
 
 # Tool invocations
-IR_TEMP_SENSOR.elf IR_TEMP_SENSOR.map: $(OBJS) $(USER_OBJS) C:\uni\A26\GMC955\code\STM32_2\IR_TEMP_SENSOR\STM32F446RETX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
-	arm-none-eabi-gcc -o "IR_TEMP_SENSOR.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\uni\A26\GMC955\code\STM32_2\IR_TEMP_SENSOR\STM32F446RETX_FLASH.ld" --specs=nosys.specs -Wl,-Map="IR_TEMP_SENSOR.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
+IR_TEMP_SENSOR.elf IR_TEMP_SENSOR.map: $(OBJS) $(USER_OBJS) C:\uni\A26\GMC955\code\tire_temp_sensors\IR_TEMP_SENSOR\STM32F446RETX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
+	arm-none-eabi-gcc -o "IR_TEMP_SENSOR.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\uni\A26\GMC955\code\tire_temp_sensors\IR_TEMP_SENSOR\STM32F446RETX_FLASH.ld" --specs=nosys.specs -Wl,-Map="IR_TEMP_SENSOR.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
 	@echo 'Finished building target: $@'
 	@echo ' '
 
