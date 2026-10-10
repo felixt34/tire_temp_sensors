@@ -1,0 +1,2 @@
+../Core/Src/flash_settings.c:21:6:FlashSettings_ReadCanBitrate	4
+../Core/Src/flash_settings.c:34:6:FlashSettings_StoreCanBitrate	5

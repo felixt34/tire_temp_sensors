@@ -1,5 +1,5 @@
 Core/Src/can_hw.o: ../Core/Src/can_hw.c ../Core/Inc/can_hw.h \
- ../Core/Inc/mlx_platform.h \
+ ../Core/Inc/mlx_platform.h ../Core/Inc/flash_settings.h \
  ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h \
  ../Core/Inc/stm32f4xx_hal_conf.h \
  ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_rcc.h \
@@ -31,6 +31,7 @@ Core/Src/can_hw.o: ../Core/Src/can_hw.c ../Core/Inc/can_hw.h \
  ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_fmpi2c_ex.h
 ../Core/Inc/can_hw.h:
 ../Core/Inc/mlx_platform.h:
+../Core/Inc/flash_settings.h:
 ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h:
 ../Core/Inc/stm32f4xx_hal_conf.h:
 ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_rcc.h:

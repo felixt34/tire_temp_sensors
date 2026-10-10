@@ -9,6 +9,7 @@
 #include "mlx_app.h"
 #include "mlx_platform.h"
 #include "mlx_strip_calc.h" /* for STRIP_NUM_PIXELS */
+#include "flash_settings.h" /* for deferring the CAN bitrate change to next boot */
 #include "stm32f4xx_hal.h"  /* for HAL_GetTick(), HAL_UART_Receive/__HAL_UART_GET_FLAG */
 #include <string.h>
 #include <stdbool.h>
@@ -24,7 +25,7 @@ static uint16_t txBaseId = 0x100;
 /* CAN transmit rate - independent of the sensor's fixed 16Hz read
  * rate (see mlx_app.c). Default matches "16Hz" (code 5) so behavior
  * out of the box is "send every frame". */
-static uint32_t canTxIntervalMs = 400;
+static uint32_t canTxIntervalMs = 62;
 static uint32_t lastCanTxMs = 0;
 
 /* Incoming command ID - fixed, not itself changeable via CAN (unlike
@@ -124,7 +125,13 @@ static bool configsEqual(const PendingConfig *a, const PendingConfig *b) {
          a->canBitrateCode == b->canBitrateCode;
 }
 
-/* Actually applies a confirmed config, all at once. */
+/* Actually applies a confirmed config. Everything except the CAN
+ * bitrate applies immediately - bitrate is deliberately DEFERRED to
+ * the next power-on restart instead (stored in flash, see
+ * flash_settings.h), because switching bitrate live would instantly
+ * break communication with whatever's still talking at the old rate
+ * - including, awkwardly, whatever just finished sending the 10
+ * seconds of confirmation beats that triggered the change. */
 static void applyConfig(const PendingConfig *cfg) {
   txBaseId = cfg->canBaseId & 0x7FF; /* standard CAN ID is 11 bits */
 
@@ -138,9 +145,27 @@ static void applyConfig(const PendingConfig *cfg) {
   /* cfg->emissivityRaw intentionally not applied anywhere yet - see
    * the big comment above and in can_app.h. */
 
-  CAN_HW_SetBitrate(cfg->canBitrateCode);
+  /* Only touch flash if the bitrate actually differs from what's
+   * already stored. A flash sector erase stalls the whole CPU for
+   * roughly a second or two on this chip (code can't execute from
+   * flash while it's being erased) and costs a limited erase cycle,
+   * so there's no reason to pay that every time someone only changes,
+   * say, the post-processing setting. */
+  uint8_t storedCode;
+  bool alreadyStored = FlashSettings_ReadCanBitrate(&storedCode) &&
+                       (storedCode == cfg->canBitrateCode);
 
-  MLX_Print("CAN: config CONFIRMED and applied (sustained 1Hz for 10s)\r\n");
+  if (alreadyStored) {
+    MLX_Print("CAN: config CONFIRMED and applied (bitrate unchanged, "
+              "no flash write needed)\r\n");
+  } else if (FlashSettings_StoreCanBitrate(cfg->canBitrateCode)) {
+    MLX_Print("CAN: config CONFIRMED - base ID / CAN rate / post-processing "
+              "applied now; new bitrate stored, takes effect after next "
+              "restart (unplug/replug)\r\n");
+  } else {
+    MLX_Print("CAN: config CONFIRMED and applied, but storing the new "
+              "bitrate to flash FAILED - it will NOT survive a restart\r\n");
+  }
 }
 
 /* Called once per received config message (real CAN, simulated CAN,

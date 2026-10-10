@@ -18,9 +18,25 @@
 
 #include "can_hw.h"
 #include "mlx_platform.h"
+#include "flash_settings.h"
 #include "stm32f4xx_hal.h"
 #include <stdio.h>
 #include <string.h>
+
+/* Shared by both the simulate and real-hardware Init paths below:
+ * checks flash for a bitrate that was confirmed via CAN but
+ * deliberately deferred to "apply at next restart" (see can_app.c) -
+ * applies it now if one's present. CAN_HW_SetBitrate() itself is
+ * mode-aware (prints in simulate mode, really reconfigures the
+ * peripheral in real mode), so this one call does the right thing
+ * either way. */
+static void applyStoredBitrateIfAny(void) {
+  uint8_t storedCode;
+  if (FlashSettings_ReadCanBitrate(&storedCode)) {
+    MLX_Print("CAN: applying bitrate stored from a previous confirmed change\r\n");
+    CAN_HW_SetBitrate(storedCode);
+  }
+}
 
 #if CAN_SIMULATE
 
@@ -30,6 +46,7 @@ static bool haveLastSend = false;
 int CAN_HW_Init(void) {
   MLX_Print("CAN: SIMULATE mode active - no transceiver required.\r\n");
   MLX_Print("CAN: printing frames instead of transmitting them.\r\n");
+  applyStoredBitrateIfAny();
   return 0;
 }
 
@@ -113,6 +130,9 @@ int CAN_HW_Init(void) {
   if (HAL_CAN_Start(MCAN) != HAL_OK) return -2;
 
   MLX_Print("CAN: CAN1 started (real hardware mode)\r\n");
+
+  applyStoredBitrateIfAny(); /* picks up a bitrate confirmed-but-deferred
+                              * from a previous session, if any */
   return 0;
 }
 
@@ -165,6 +185,23 @@ bool CAN_HW_Send(uint16_t stdId, const uint8_t *data, uint8_t len) {
   uint8_t payload[8] = {0};
   memcpy(payload, data, len);
 
+  /* bxCAN has only THREE transmit mailboxes, and can_app.c queues
+   * four frames back to back (txBaseId+0..+3). Without this wait, the
+   * fourth call found every mailbox still busy, HAL_CAN_AddTxMessage
+   * returned an error, and that frame was silently dropped - which is
+   * why a sniffer only saw 0x100-0x102 and never 0x103.
+   * A frame takes ~0.25ms on the wire at 500kbit/s (~1.3ms at
+   * 100kbit/s), so a mailbox normally frees up almost immediately; the
+   * timeout just keeps a dead or unacknowledged bus from stalling the
+   * main loop indefinitely. */
+  uint32_t waitStartMs = HAL_GetTick();
+  while (HAL_CAN_GetTxMailboxesFreeLevel(MCAN) == 0) {
+    if ((HAL_GetTick() - waitStartMs) > 10u) {
+      printCanDiagnosticsIfBad();
+      return false; /* no mailbox freed within 10ms - drop this frame */
+    }
+  }
+
   uint32_t mailbox;
   bool ok = HAL_CAN_AddTxMessage(MCAN, &txHeader, payload, &mailbox) == HAL_OK;
 
@@ -185,21 +222,39 @@ bool CAN_HW_Poll(uint16_t *stdId, uint8_t *data, uint8_t *len) {
 }
 
 bool CAN_HW_SetBitrate(uint8_t code) {
-  /* TODO: Prescaler/TimeSeg1/TimeSeg2 below are PLACEHOLDERS - bxCAN
-   * bit timing depends on your board's actual APB1 clock frequency,
-   * which hasn't been provided yet. Check CubeMX's Clock Configuration
-   * tab for the APB1 timer clock value and these need to be computed
-   * from that before this will produce a correct bitrate on the bus.
-   * Getting this wrong won't cause an obvious compile/runtime error -
-   * it'll just produce a CAN bus running at the wrong speed, which
-   * looks like "nothing works" without an oscilloscope/logic analyzer
-   * to catch it - do not trust these numbers as-is. */
+  /* Computed for this board's actual APB1 clock (42MHz, confirmed
+   * from the working 500kbps CubeMX configuration). Baud = 42MHz /
+   * (Prescaler * (1 + TimeSeg1_TQ + TimeSeg2_TQ)). 500kbit/s/250/100
+   * all share the same healthy 12-time-quanta structure (1 sync + 8
+   * + 3, 75% sample point) for consistency; 1Mbit/s uses a 6-TQ
+   * structure instead since 12 TQ doesn't divide 42MHz/1MHz=42 by an
+   * integer prescaler - all four values below are EXACT, not
+   * approximations. */
   uint32_t prescaler;
+  uint32_t timeSeg1;
+  uint32_t timeSeg2;
+
   switch (code) {
-    case 1: prescaler = 0;  break; /* PLACEHOLDER - 1 Mbit/s */
-    case 2: prescaler = 0;  break; /* PLACEHOLDER - 500 kbit/s */
-    case 3: prescaler = 0;  break; /* PLACEHOLDER - 250 kbit/s */
-    case 4: prescaler = 0;  break; /* PLACEHOLDER - 100 kbit/s */
+    case 1: /* 1 Mbit/s: 42MHz / (7 * 6) = exactly 1,000,000 */
+      prescaler = 7;
+      timeSeg1 = CAN_BS1_3TQ;
+      timeSeg2 = CAN_BS2_2TQ;
+      break;
+    case 2: /* 500 kbit/s: 42MHz / (7 * 12) = exactly 500,000 */
+      prescaler = 7;
+      timeSeg1 = CAN_BS1_8TQ;
+      timeSeg2 = CAN_BS2_3TQ;
+      break;
+    case 3: /* 250 kbit/s: 42MHz / (14 * 12) = exactly 250,000 */
+      prescaler = 14;
+      timeSeg1 = CAN_BS1_8TQ;
+      timeSeg2 = CAN_BS2_3TQ;
+      break;
+    case 4: /* 100 kbit/s: 42MHz / (35 * 12) = exactly 100,000 */
+      prescaler = 35;
+      timeSeg1 = CAN_BS1_8TQ;
+      timeSeg2 = CAN_BS2_3TQ;
+      break;
     default:
       MLX_Print("CAN: invalid bitrate code, ignoring\r\n");
       return false;
@@ -208,7 +263,8 @@ bool CAN_HW_SetBitrate(uint8_t code) {
   HAL_CAN_Stop(MCAN);
 
   MCAN->Init.Prescaler = prescaler;
-  /* MCAN->Init.TimeSeg1 = ...; MCAN->Init.TimeSeg2 = ...; also TODO */
+  MCAN->Init.TimeSeg1 = timeSeg1;
+  MCAN->Init.TimeSeg2 = timeSeg2;
 
   if (HAL_CAN_Init(MCAN) != HAL_OK) {
     MLX_Print("CAN: bitrate re-init failed\r\n");
@@ -220,7 +276,7 @@ bool CAN_HW_SetBitrate(uint8_t code) {
     return false;
   }
 
-  MLX_Print("CAN: bitrate changed (see TODO in can_hw.c - verify with scope)\r\n");
+  MLX_Print("CAN: bitrate changed\r\n");
   return true;
 }
 

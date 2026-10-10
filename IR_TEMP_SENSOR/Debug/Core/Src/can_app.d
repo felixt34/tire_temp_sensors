@@ -1,6 +1,7 @@
 Core/Src/can_app.o: ../Core/Src/can_app.c ../Core/Inc/can_app.h \
  ../Core/Inc/can_hw.h ../Core/Inc/mlx_app.h ../Core/Inc/mlx_platform.h \
  ../Core/Inc/mlx_strip_calc.h ../Core/Inc/MLX90640_API.h \
+ ../Core/Inc/flash_settings.h \
  ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h \
  ../Core/Inc/stm32f4xx_hal_conf.h \
  ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_rcc.h \
@@ -36,6 +37,7 @@ Core/Src/can_app.o: ../Core/Src/can_app.c ../Core/Inc/can_app.h \
 ../Core/Inc/mlx_platform.h:
 ../Core/Inc/mlx_strip_calc.h:
 ../Core/Inc/MLX90640_API.h:
+../Core/Inc/flash_settings.h:
 ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h:
 ../Core/Inc/stm32f4xx_hal_conf.h:
 ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_rcc.h:

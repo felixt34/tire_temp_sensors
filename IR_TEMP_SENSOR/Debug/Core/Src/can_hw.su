@@ -1,5 +1,6 @@
-../Core/Src/can_hw.c:97:5:CAN_HW_Init	48	static
-../Core/Src/can_hw.c:128:13:printCanDiagnosticsIfBad	160	static
-../Core/Src/can_hw.c:156:6:CAN_HW_Send	56	static
-../Core/Src/can_hw.c:176:6:CAN_HW_Poll	56	static
-../Core/Src/can_hw.c:187:6:CAN_HW_SetBitrate	24	static
+../Core/Src/can_hw.c:33:13:applyStoredBitrateIfAny	16	static
+../Core/Src/can_hw.c:114:5:CAN_HW_Init	48	static
+../Core/Src/can_hw.c:148:13:printCanDiagnosticsIfBad	160	static
+../Core/Src/can_hw.c:176:6:CAN_HW_Send	56	static
+../Core/Src/can_hw.c:196:6:CAN_HW_Poll	56	static
+../Core/Src/can_hw.c:207:6:CAN_HW_SetBitrate	32	static

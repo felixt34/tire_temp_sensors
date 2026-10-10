@@ -1,6 +1,7 @@
 "./Core/Src/MLX90640_API.o"
 "./Core/Src/can_app.o"
 "./Core/Src/can_hw.o"
+"./Core/Src/flash_settings.o"
 "./Core/Src/main.o"
 "./Core/Src/mlx_app.o"
 "./Core/Src/mlx_platform_stm32_hal.o"
