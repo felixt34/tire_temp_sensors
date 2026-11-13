@@ -62,20 +62,30 @@ void MLX_App_SetTireTrackMode(bool enabled) {
 /* Fixed permanently. Valid values are ONLY 0=0.5Hz 1=1Hz 2=2Hz 3=4Hz
  * 4=8Hz 5=16Hz 6=32Hz 7=64Hz (datasheet Fig. 12) - there is no way to
  * select e.g. "5Hz" specifically, only these discrete rates. */
-#define MLX_REFRESH_RATE_CODE  1    /* 16Hz */
+#define MLX_REFRESH_RATE_CODE  5    /* default 16Hz sensor refresh */
 
-/* Target time budget per subpage (ms): period = 2000ms / 2^code
- * (datasheet Fig. 12); recommended wait is ~80% of that (datasheet
- * section 10.5, Fig. 7: "Wait time determined by RR - 20%"). This is
- * now the TOTAL time budget per subpage (read + compute + delay),
- * not just the delay portion added on top - see the pacing fix in
- * MLX_App_Loop() below. */
-#define MLX_SUBPAGE_PERIOD_MS ((2000) / (1 << MLX_REFRESH_RATE_CODE))
-#define MLX_SUBPAGE_TARGET_MS ((MLX_SUBPAGE_PERIOD_MS * 8) / 10)
+static uint8_t currentSensorRefreshCode = MLX_REFRESH_RATE_CODE;
+
+static uint32_t MLX_SubpagePeriodMs(void) {
+  return 2000u / (1u << currentSensorRefreshCode);
+}
+
+static uint32_t MLX_SubpageTargetMs(void) {
+  uint32_t periodMs = MLX_SubpagePeriodMs();
+  return (periodMs * 8u) / 10u;
+}
 
 static paramsMLX90640 mlxParams;              /* extracted calibration parameters */
 static float rowBuffer[ROW_NUM_PIXELS];       /* all 32 columns, fixed row */
 static float stripResult[STRIP_NUM_PIXELS];   /* max-pooled down to 16, deg C */
+
+void MLX_App_SetRefreshRateCode(uint8_t code) {
+  if (code > 7) code = 7;
+  currentSensorRefreshCode = code;
+  if (MLX90640_SetRefreshRate(MLX_I2C_ADDR, code) != 0) {
+    MLX_Print("ERROR: MLX refresh-rate register write failed\r\n");
+  }
+}
 
 int MLX_App_Init(void) {
   MLX_Print("MLX90640 - STM32 init\r\n");
@@ -100,7 +110,7 @@ int MLX_App_Init(void) {
   }
 
   /* Register writes only (0x800D) - not EEPROM. Called once, here. */
-  MLX90640_SetRefreshRate(MLX_I2C_ADDR, MLX_REFRESH_RATE_CODE);
+  MLX_App_SetRefreshRateCode(MLX_REFRESH_RATE_CODE);
   MLX90640_SetResolution(MLX_I2C_ADDR, MLX_RESOLUTION_CODE);
   MLX90640_SetChessMode(MLX_I2C_ADDR); /* factory-calibrated default */
 
@@ -151,8 +161,9 @@ void MLX_App_Loop(void) {
      * already took longer than the target, don't delay at all - just
      * move on and try to catch up. */
     uint32_t elapsedMs = MLX_GetTickMs() - subpageStartMs;
-    if (elapsedMs < MLX_SUBPAGE_TARGET_MS) {
-      MLX_DelayMs(MLX_SUBPAGE_TARGET_MS - elapsedMs);
+    uint32_t targetMs = MLX_SubpageTargetMs();
+    if (elapsedMs < targetMs) {
+      MLX_DelayMs(targetMs - elapsedMs);
     }
   }
 

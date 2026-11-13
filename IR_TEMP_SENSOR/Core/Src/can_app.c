@@ -22,16 +22,14 @@ extern UART_HandleTypeDef huart2;
  * (txBaseId + g), g = 0..3. */
 static uint16_t txBaseId = 0x100;
 
-/* CAN transmit rate - independent of the sensor's fixed 16Hz read
- * rate (see mlx_app.c). Default matches "16Hz" (code 5) so behavior
- * out of the box is "send every frame". */
+/* Requested MLX/CAN refresh rate, in ms. This is the live cadence used
+ * to pace both the sensor reads and the outgoing CAN frames. */
 static uint32_t canTxIntervalMs = 62;
 static uint32_t lastCanTxMs = 0;
 
-/* Incoming command ID - fixed, not itself changeable via CAN (unlike
- * txBaseId), so a config message can never cause the device to stop
- * listening to its own logger. */
-#define RX_CMD_ID 0x200
+/* Incoming config ID follows the current sensor base ID so a setup
+ * message is sent to the same CAN base address as the sensor itself. */
+static uint16_t rxCmdId = 0x100;
 
 /* ---------------------------------------------------------------
  * UNIFIED CONFIG MESSAGE - see can_app.h for the full byte layout.
@@ -60,17 +58,24 @@ static uint32_t lastCanTxMs = 0;
 
 typedef struct {
   uint16_t canBaseId;
-  uint8_t  sampleFreqCode;   /* 1=1Hz 2=2Hz 3=4Hz 4=8Hz 5=16Hz 6=32Hz - CAN tx rate only */
+  uint8_t  sampleFreqCode;   /* 1=1Hz 2=2Hz 3=4Hz 4=8Hz 5=16Hz 6=32Hz - live MLX + CAN cadence */
   uint8_t  postProcessing;   /* 0=off 1=on (tire-tracking) */
   uint8_t  emissivityRaw;    /* 1-100 -> 0.01-1.00, stored but not yet applied */
   uint8_t  canBitrateCode;   /* 1=1Mbit/s 2=500k 3=250k 4=100k */
 } PendingConfig;
 
-/* CAN transmit rate codes (1-6, see can_app.h) -> interval in ms.
- * Indexed by (code-1). Deliberately a lookup table, not a formula,
- * since 1Hz doesn't sit on the same power-of-2 pattern as the
- * sensor's own datasheet refresh-rate codes used elsewhere. */
-static const uint16_t sampleFreqIntervalMs[6] = { 1000, 500, 250, 125, 62, 31 };
+/* Requested CAN output rate codes (1..7) -> interval in ms.
+ * The MLX sensor itself must run at approximately double that rate
+ * because each new result requires two subpages to be captured before
+ * the code can emit the CAN frame. */
+static const uint16_t sampleFreqIntervalMs[7] = { 1000, 500, 250, 125, 62, 31, 15 };
+
+static uint8_t sensorRefreshCodeFromRequested(uint8_t requestedCode) {
+  if (requestedCode < 1) requestedCode = 1;
+  if (requestedCode > 7) requestedCode = 7;
+  if (requestedCode == 7) return 7; /* max sensor rate */
+  return requestedCode + 1;
+}
 
 static bool pendingHasValue = false;
 static PendingConfig pendingConfig;
@@ -83,6 +88,23 @@ int CAN_App_Init(void) {
   if (status != 0) {
     MLX_Print("ERROR: CAN_HW_Init failed\r\n");
   }
+
+  FlashSettings_Config stored = {0};
+  if (FlashSettings_ReadConfig(&stored)) {
+    txBaseId = stored.canBaseId & 0x7FF;
+    rxCmdId = txBaseId;
+    uint8_t rateCode = stored.refreshRateCode;
+    if (rateCode < 1) rateCode = 1;
+    if (rateCode > 7) rateCode = 7;
+    canTxIntervalMs = sampleFreqIntervalMs[rateCode - 1];
+    MLX_App_SetRefreshRateCode(sensorRefreshCodeFromRequested(rateCode));
+    MLX_App_SetTireTrackMode(stored.postProcessing != 0);
+    if (!CAN_HW_SetBitrate(stored.canBitrateCode)) {
+      MLX_Print("CAN: startup bitrate restore rejected by hardware layer\r\n");
+    }
+    MLX_Print("CAN: restored persisted config from flash\r\n");
+  }
+
   return status;
 }
 
@@ -108,8 +130,8 @@ void CAN_App_SendPixelStrip(const float *pixelValues) {
 
     for (int k = 0; k < 4; k++) {
       uint16_t raw = encodeTemp(pixelValues[g * 4 + k]);
-      payload[k * 2 + 0] = (uint8_t)(raw & 0xFF);        /* low byte first */
-      payload[k * 2 + 1] = (uint8_t)((raw >> 8) & 0xFF);
+      payload[k * 2 + 0] = (uint8_t)((raw >> 8) & 0xFF);  /* high byte first */
+      payload[k * 2 + 1] = (uint8_t)(raw & 0xFF);
     }
 
     uint16_t frameId = (uint16_t)((txBaseId + g) & 0x7FF);
@@ -125,46 +147,41 @@ static bool configsEqual(const PendingConfig *a, const PendingConfig *b) {
          a->canBitrateCode == b->canBitrateCode;
 }
 
-/* Actually applies a confirmed config. Everything except the CAN
- * bitrate applies immediately - bitrate is deliberately DEFERRED to
- * the next power-on restart instead (stored in flash, see
- * flash_settings.h), because switching bitrate live would instantly
- * break communication with whatever's still talking at the old rate
- * - including, awkwardly, whatever just finished sending the 10
- * seconds of confirmation beats that triggered the change. */
+/* Actually applies a confirmed config. The CAN bitrate is switched
+ * immediately after confirmation so the sensor and its sender can
+ * continue speaking on the new bus rate; the value is also stored in
+ * flash so it survives any power cycle. */
 static void applyConfig(const PendingConfig *cfg) {
   txBaseId = cfg->canBaseId & 0x7FF; /* standard CAN ID is 11 bits */
+  rxCmdId = txBaseId;
 
   uint8_t freqIdx = cfg->sampleFreqCode;
   if (freqIdx < 1) freqIdx = 1;
-  if (freqIdx > 6) freqIdx = 6;
+  if (freqIdx > 7) freqIdx = 7;
   canTxIntervalMs = sampleFreqIntervalMs[freqIdx - 1];
-
+  MLX_App_SetRefreshRateCode(sensorRefreshCodeFromRequested(freqIdx));
   MLX_App_SetTireTrackMode(cfg->postProcessing != 0);
 
-  /* cfg->emissivityRaw intentionally not applied anywhere yet - see
-   * the big comment above and in can_app.h. */
+  /* cfg->emissivityRaw is stored for persistence and future use, but
+   * the temperature calculation currently still uses the fixed 1.0
+   * emissivity in mlx_app.c. */
 
-  /* Only touch flash if the bitrate actually differs from what's
-   * already stored. A flash sector erase stalls the whole CPU for
-   * roughly a second or two on this chip (code can't execute from
-   * flash while it's being erased) and costs a limited erase cycle,
-   * so there's no reason to pay that every time someone only changes,
-   * say, the post-processing setting. */
-  uint8_t storedCode;
-  bool alreadyStored = FlashSettings_ReadCanBitrate(&storedCode) &&
-                       (storedCode == cfg->canBitrateCode);
+  FlashSettings_Config persisted = {
+    .canBaseId = txBaseId,
+    .refreshRateCode = freqIdx,
+    .postProcessing = (uint8_t)(cfg->postProcessing != 0),
+    .emissivityRaw = cfg->emissivityRaw,
+    .canBitrateCode = cfg->canBitrateCode,
+  };
 
-  if (alreadyStored) {
-    MLX_Print("CAN: config CONFIRMED and applied (bitrate unchanged, "
-              "no flash write needed)\r\n");
-  } else if (FlashSettings_StoreCanBitrate(cfg->canBitrateCode)) {
-    MLX_Print("CAN: config CONFIRMED - base ID / CAN rate / post-processing "
-              "applied now; new bitrate stored, takes effect after next "
-              "restart (unplug/replug)\r\n");
+  if (FlashSettings_StoreConfig(&persisted)) {
+    MLX_Print("CAN: config CONFIRMED and persisted to flash - refresh rate, CAN ID, post-processing, emissivity, and bitrate all survive a power cycle\r\n");
   } else {
-    MLX_Print("CAN: config CONFIRMED and applied, but storing the new "
-              "bitrate to flash FAILED - it will NOT survive a restart\r\n");
+    MLX_Print("CAN: config CONFIRMED and applied, but persisting it to flash FAILED - it will NOT survive a restart\r\n");
+  }
+
+  if (!CAN_HW_SetBitrate(cfg->canBitrateCode)) {
+    MLX_Print("CAN: confirmed bitrate change was rejected by the hardware layer\r\n");
   }
 }
 
@@ -287,7 +304,7 @@ void CAN_App_PollCommands(void) {
   uint8_t len;
 
   if (CAN_HW_Poll(&id, data, &len)) {
-    if (id == RX_CMD_ID) {
+    if (id == rxCmdId) {
       handleConfigMessage(data, len);
     }
     /* Anything else on the bus is silently ignored - hardware

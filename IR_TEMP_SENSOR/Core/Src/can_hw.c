@@ -111,7 +111,7 @@ bool CAN_HW_SetBitrate(uint8_t code) {
 extern CAN_HandleTypeDef hcan1;
 #define MCAN (&hcan1)
 
-int CAN_HW_Init(void) {
+static int configureDefaultFilter(void) {
   CAN_FilterTypeDef filt = {0};
   filt.FilterBank = 0;
   filt.FilterMode = CAN_FILTERMODE_IDMASK;
@@ -126,7 +126,11 @@ int CAN_HW_Init(void) {
   filt.FilterActivation = ENABLE;
   filt.SlaveStartFilterBank = 14;
 
-  if (HAL_CAN_ConfigFilter(MCAN, &filt) != HAL_OK) return -1;
+  return HAL_CAN_ConfigFilter(MCAN, &filt);
+}
+
+int CAN_HW_Init(void) {
+  if (configureDefaultFilter() != HAL_OK) return -1;
   if (HAL_CAN_Start(MCAN) != HAL_OK) return -2;
 
   MLX_Print("CAN: CAN1 started (real hardware mode)\r\n");
@@ -268,6 +272,11 @@ bool CAN_HW_SetBitrate(uint8_t code) {
 
   if (HAL_CAN_Init(MCAN) != HAL_OK) {
     MLX_Print("CAN: bitrate re-init failed\r\n");
+    return false;
+  }
+
+  if (configureDefaultFilter() != HAL_OK) {
+    MLX_Print("CAN: re-applying CAN filter after bitrate change failed\r\n");
     return false;
   }
 

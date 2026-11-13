@@ -36,18 +36,30 @@
 extern "C" {
 #endif
 
-/* Reads the stored "pending CAN bitrate" code into *outCode.
- * Returns true if a valid stored value was found, false if the
- * sector is still blank (nothing ever stored) or fails a basic
- * sanity check (so corrupted/garbage flash content is never acted
- * on as if it were a real setting). */
+typedef struct {
+  uint16_t canBaseId;
+  uint8_t  refreshRateCode;   /* 1..7 = requested CAN output rate (1/2/4/8/16/32/64 Hz); sensor refresh is 2x this up to the MLX max */
+  uint8_t  postProcessing;    /* 0=off, 1=on */
+  uint8_t  emissivityRaw;     /* 1..100 -> 0.01..1.00, stored but not yet applied */
+  uint8_t  canBitrateCode;    /* 1..4 = 1M/500k/250k/100k */
+} FlashSettings_Config;
+
+/* Reads the persisted runtime configuration, including the MLX refresh
+ * rate, CAN base ID, post-processing mode, emissivity, and CAN bitrate.
+ * Returns true only if a valid config was found. */
+bool FlashSettings_ReadConfig(FlashSettings_Config *outConfig);
+
+/* Stores the full configuration in flash so it survives a power cycle.
+ * This writes to the STM32 flash sector; it does not touch the MLX
+ * EEPROM at all. */
+bool FlashSettings_StoreConfig(const FlashSettings_Config *config);
+
+/* Legacy compatibility helper: reads the stored CAN bitrate code from
+ * whichever config format is currently in flash. */
 bool FlashSettings_ReadCanBitrate(uint8_t *outCode);
 
-/* Erases the settings sector and writes the given bitrate code, so
- * it survives a full power cycle. Call this only after your own
- * confirmation requirement (e.g. sustained 1Hz for 10s) has already
- * passed - this function itself does no debouncing/confirmation of
- * its own. Returns true on success. */
+/* Legacy compatibility helper: stores the CAN bitrate while preserving
+ * any other already-persisted settings in the same flash sector. */
 bool FlashSettings_StoreCanBitrate(uint8_t code);
 
 #ifdef __cplusplus

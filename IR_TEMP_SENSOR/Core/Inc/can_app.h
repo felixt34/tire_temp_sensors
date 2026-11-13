@@ -11,7 +11,7 @@
  * Each of the 16 output values is the MAX of an adjacent column pair
  * on the fixed strip row (if tire-tracking is off) or a tire-tracked
  * resample (if on) - see mlx_app.c / mlx_strip_calc.h / tire_track.h.
- * Payload per frame: four 2-byte values, little-endian, each encoded
+ * Payload per frame: four 2-byte values, big-endian, each encoded
  * as raw = round((temperature_C + 100.0) / 0.1).
  *
  * INCOMING (config changes): ALL settings changes - CAN base address,
@@ -31,14 +31,12 @@
  *              config message at all and is silently ignored, not
  *              even fed into the confirmation timer.
  *   bytes2-3 = new CAN base ID (11-bit, masked on apply)
- *   byte4    = CAN transmit rate code: 1=1Hz 2=2Hz 3=4Hz 4=8Hz
- *              5=16Hz 6=32Hz (NOTE: this is a DIFFERENT numbering
- *              than the sensor's own datasheet refresh-rate codes -
- *              this one only affects how often results are SENT over
- *              CAN, never the sensor's own fixed 16Hz read rate. Also
- *              note 32Hz here exceeds the sensor's own 16Hz data
- *              rate, so requesting it just means re-sending the same
- *              values more often, not genuinely new data faster.)
+ *   byte4    = requested CAN output rate code: 1=1Hz 2=2Hz 3=4Hz
+ *              4=8Hz 5=16Hz 6=32Hz 7=64Hz. The MLX sensor is then
+ *              driven at approximately 2x that rate (up to the device
+ *              max) because each result must be built from 2 subpages,
+ *              and the CAN transmit cadence stays at the requested
+ *              output rate.
  *   byte5    = data post-processing: 0=off (uniform max-pool),
  *              1=on (tire-tracking) - see tire_track.h
  *   byte6    = emissivity, 1-100 representing 0.01-1.00. PARSED AND

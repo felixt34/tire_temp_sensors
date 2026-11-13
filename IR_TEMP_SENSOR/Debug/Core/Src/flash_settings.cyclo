@@ -1,2 +1,5 @@
-../Core/Src/flash_settings.c:21:6:FlashSettings_ReadCanBitrate	4
-../Core/Src/flash_settings.c:34:6:FlashSettings_StoreCanBitrate	5
+../Core/Src/flash_settings.c:21:13:writeConfigWords	3
+../Core/Src/flash_settings.c:33:6:FlashSettings_ReadConfig	12
+../Core/Src/flash_settings.c:65:6:FlashSettings_StoreConfig	11
+../Core/Src/flash_settings.c:102:6:FlashSettings_ReadCanBitrate	6
+../Core/Src/flash_settings.c:121:6:FlashSettings_StoreCanBitrate	2

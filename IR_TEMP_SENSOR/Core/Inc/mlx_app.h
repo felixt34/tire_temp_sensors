@@ -40,6 +40,11 @@ const float *MLX_App_GetStripResult(void);
  * can_app.c for why. */
 void MLX_App_SetTireTrackMode(bool enabled);
 
+/* Writes the MLX refresh-rate code into the live control register only.
+ * This updates the volatile register1 field and does not alter MLX
+ * EEPROM data. */
+void MLX_App_SetRefreshRateCode(uint8_t code);
+
 #ifdef __cplusplus
 }
 #endif
