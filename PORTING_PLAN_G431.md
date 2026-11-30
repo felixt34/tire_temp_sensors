@@ -76,6 +76,6 @@ CubeMX's default 1 KB stack would overflow on the first EEPROM dump. 4 KB stack 
 
 1. ✅ Create branch `custom-pcb`, commit this plan
 2. ⏳ You: make the CubeMX changes from §2, generate code, push
-3. Me: port the code (§5) on top of the generated project, build-check (§6), push
+3. Me: port the code (§5), build-check (§6), push — ✅ done for the application layer in `IR_TEMP_SENSOR_3/Core` (compiles warning-free against the G4 HAL; see `IR_TEMP_SENSOR_3/Core/README_PORT.md`). Still open: merge into the generated project once step 2 is done, and the §4 UART decision (default for now: no console, optional RAM log)
 4. You: pull, build in CubeIDE, flash the PCB, report back
 5. Bring-up fixes
