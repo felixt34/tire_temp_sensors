@@ -120,11 +120,14 @@ extern FDCAN_HandleTypeDef hfdcan1;
  * DataLength field (FDCAN_DLC_BYTES_n == n << 16). For 0..8 bytes the
  * code equals the byte count, so classic CAN converts with a shift. */
 static uint32_t dlcCodeFromLen(uint8_t len) {
-  return ((uint32_t)len) << 16;
+  /* STM32G4 HAL: DataLength is the plain DLC code (FDCAN_DLC_BYTES_8 =
+   * 8), NOT pre-shifted by 16 like the H7 HAL. For classic CAN, 0..8
+   * map to themselves. */
+  return (len > 8u) ? 8u : (uint32_t)len;
 }
 
 static uint8_t lenFromDlcCode(uint32_t dataLength) {
-  uint32_t dlc = (dataLength >> 16) & 0xFu;
+  uint32_t dlc = dataLength & 0xFu;
   return (uint8_t)(dlc > 8u ? 8u : dlc); /* classic CAN: 9..15 mean 8 */
 }
 
