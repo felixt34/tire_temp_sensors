@@ -116,9 +116,8 @@ bool CAN_HW_SetBitrate(uint8_t code) {
 extern FDCAN_HandleTypeDef hfdcan1;
 #define MCAN (&hfdcan1)
 
-/* FDCAN reports the frame length as a DLC code shifted into the
- * DataLength field (FDCAN_DLC_BYTES_n == n << 16). For 0..8 bytes the
- * code equals the byte count, so classic CAN converts with a shift. */
+/* On the G4 HAL the DataLength field holds the plain DLC code
+ * (FDCAN_DLC_BYTES_n == n for 0..8), so classic CAN needs no conversion. */
 static uint32_t dlcCodeFromLen(uint8_t len) {
   /* STM32G4 HAL: DataLength is the plain DLC code (FDCAN_DLC_BYTES_8 =
    * 8), NOT pre-shifted by 16 like the H7 HAL. For classic CAN, 0..8
