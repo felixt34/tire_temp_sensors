@@ -4,6 +4,16 @@ These files are the application layer ported from the Nucleo-F446 project (`../.
 They compile warning-free with `arm-none-eabi-gcc` against ST's STM32G4 HAL headers. They have
 **not** been linked or run on hardware yet.
 
+## Status (after the CubeMX project was pushed)
+
+The application files now sit in the same `Core/` as the generated code, so they are part of the
+CubeIDE project already. `main.c` has the `MLX_App_Init / CAN_App_Init` calls and the three loop
+calls in its USER CODE blocks, and the linker `FLASH` length is 126K (page 63 reserved; CubeMX may
+overwrite the `.ld` when you regenerate: re-apply it, the image is only ~31 KB so there is no real
+collision risk). Full firmware (generated code + these sources + ST HAL) links with the project's
+own linker script: 30.9 KB flash, about 6.9 KB static RAM plus the 4.6 KB heap+stack reservation.
+Steps 1-3 below are therefore done; they are kept for reference.
+
 ## Using them with the CubeMX-generated project
 
 1. Apply the CubeMX changes listed in `../../PORTING_PLAN_G431.md` section 2 (toolchain =

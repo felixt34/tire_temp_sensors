@@ -21,7 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "mlx_app.h"
+#include "can_app.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -94,7 +95,8 @@ int main(void)
   MX_FDCAN1_Init();
   MX_I2C3_Init();
   /* USER CODE BEGIN 2 */
-
+  MLX_App_Init();
+  CAN_App_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -104,6 +106,9 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    MLX_App_Loop();
+    CAN_App_SendPixelStrip(MLX_App_GetStripResult());
+    CAN_App_PollCommands();
   }
   /* USER CODE END 3 */
 }
