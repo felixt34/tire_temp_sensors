@@ -10,9 +10,9 @@
  * Real-mode assumes CubeMX has configured, before this runs:
  *   - FDCAN1: pins PA11 (RX) / PA12 (TX), handle name "hfdcan1",
  *     Frame Format = Classic, Mode = Normal, Auto Retransmission =
- *     Disable (matches the bxCAN setup), Tx FIFO/queue mode = FIFO,
- *     Tx FIFO elements >= 4 (the four pixel frames queue back to back),
- *     Rx FIFO0 elements >= 2.
+ *     Disable (matches the bxCAN setup), Tx FIFO/queue mode = FIFO.
+ *     (The G4's FDCAN message RAM is fixed: 3 Tx FIFO slots and 3 Rx
+ *     FIFO0 slots, not configurable in CubeMX or the HAL.)
  *   - The FDCAN kernel clock selected in CubeMX (RCC -> FDCAN clock
  *     mux). The bit timing below is derived from that clock at run
  *     time, so it stays exact if the clock tree is changed.
@@ -232,12 +232,12 @@ bool CAN_HW_Send(uint16_t stdId, const uint8_t *data, uint8_t len) {
   uint8_t payload[8] = {0};
   memcpy(payload, data, len);
 
-  /* The TX FIFO has as many slots as configured in CubeMX (>= 4 asked
-   * for, so the four back-to-back pixel frames normally all fit).
-   * Still wait briefly for a free slot rather than dropping a frame
-   * silently if the FIFO is momentarily full, with a timeout so a dead
-   * or unacknowledged bus can't stall the main loop. A frame takes
-   * ~0.25ms on the wire at 500kbit/s (~1.3ms at 100kbit/s). */
+  /* The TX FIFO has 3 slots (fixed on the G4) but each cycle sends 4
+   * pixel frames back to back, so the 4th must wait for the first to
+   * leave the wire. Wait briefly for a free slot rather than dropping
+   * a frame silently, with a timeout so a dead or unacknowledged bus
+   * can't stall the main loop. A frame takes ~0.25ms on the wire at
+   * 500kbit/s (~1.3ms at 100kbit/s). */
   uint32_t waitStartMs = HAL_GetTick();
   while (HAL_FDCAN_GetTxFifoFreeLevel(MCAN) == 0) {
     if ((HAL_GetTick() - waitStartMs) > 10u) {
